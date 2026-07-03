@@ -1,0 +1,507 @@
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+
+class ApiService {
+  final String baseUrl = "http://10.0.2.2:8000/api"; // Ganti IP sesuai server kamu
+
+  // Helper method untuk mendapatkan token
+  Future<String?> _getToken() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString('token');
+  }
+
+  // Helper method untuk menyimpan token
+  Future<void> _saveToken(String token) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('token', token);
+  }
+
+  // Helper method untuk menghapus token
+  Future<void> _removeToken() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('token');
+  }
+
+  // Register user (dengan atau tanpa phone)
+  Future<Map<String, dynamic>> register(
+    String name,
+    String email,
+    String password,
+    String? phone,
+  ) async {
+    try {
+      var body = {
+        'name': name,
+        'email': email,
+        'password': password,
+        'password_confirmation': password,
+      };
+
+      if (phone != null && phone.isNotEmpty) {
+        body['phone'] = phone;
+      }
+
+      var response = await http.post(
+        Uri.parse('$baseUrl/register'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
+        body: jsonEncode(body),
+      );
+
+      var data = jsonDecode(response.body);
+
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        if (data['token'] != null) {
+          await _saveToken(data['token']);
+        }
+        return {'success': true, 'data': data};
+      } else {
+        return {
+          'success': false,
+          'message': data['message'] ?? 'Registrasi gagal',
+          'errors': data['errors'] ?? {},
+        };
+      }
+    } catch (e) {
+      return {
+        'success': false,
+        'message': 'Terjadi kesalahan: ${e.toString()}',
+      };
+    }
+  }
+
+  // Login user
+  Future<Map<String, dynamic>> login(String email, String password) async {
+    try {
+      var response = await http.post(
+        Uri.parse('$baseUrl/login'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
+        body: jsonEncode({'email': email, 'password': password}),
+      );
+
+      var data = jsonDecode(response.body);
+
+      if (response.statusCode == 200 && data['token'] != null) {
+        await _saveToken(data['token']);
+        return {'success': true, 'data': data};
+      } else {
+        return {
+          'success': false,
+          'message': data['message'] ?? 'Login gagal',
+          'errors': data['errors'] ?? {},
+        };
+      }
+    } catch (e) {
+      return {
+        'success': false,
+        'message': 'Terjadi kesalahan: ${e.toString()}',
+      };
+    }
+  }
+
+  // Get user profile
+  Future<Map<String, dynamic>> getUser() async {
+    try {
+      var token = await _getToken();
+      
+      if (token == null) {
+        return {
+          'success': false,
+          'message': 'Token tidak ditemukan. Silakan login kembali.'
+        };
+      }
+
+      var response = await http.get(
+        Uri.parse('$baseUrl/user'),
+        headers: {
+          'Authorization': 'Bearer $token',
+          'Accept': 'application/json',
+        },
+      );
+
+      print('Status Code: ${response.statusCode}');
+      print('Response Body: ${response.body}');
+
+      if (response.statusCode == 200) {
+        var data = jsonDecode(response.body);
+        
+        // Cek apakah response langsung user object atau ada wrapper
+        if (data is Map<String, dynamic>) {
+          if (data.containsKey('user')) {
+            return {'success': true, 'data': data['user']};
+          } else if (data.containsKey('data')) {
+            return {'success': true, 'data': data['data']};
+          } else {
+            return {'success': true, 'data': data};
+          }
+        }
+        
+        return {'success': true, 'data': data};
+      } else if (response.statusCode == 401) {
+        await _removeToken();
+        return {
+          'success': false,
+          'message': 'Sesi Anda telah berakhir. Silakan login kembali.'
+        };
+      } else {
+        var data = jsonDecode(response.body);
+        return {
+          'success': false,
+          'message': data['message'] ?? 'Gagal mengambil data user'
+        };
+      }
+    } catch (e) {
+      print('Error in getUser: $e');
+      return {
+        'success': false,
+        'message': 'Terjadi kesalahan: ${e.toString()}'
+      };
+    }
+  }
+
+  // Logout user
+  Future<Map<String, dynamic>> logout() async {
+    try {
+      var token = await _getToken();
+
+      if (token != null) {
+        await http.post(
+          Uri.parse('$baseUrl/logout'),
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Accept': 'application/json',
+          },
+        );
+      }
+
+      await _removeToken();
+      return {'success': true, 'message': 'Logout berhasil'};
+    } catch (e) {
+      await _removeToken();
+      return {'success': true, 'message': 'Logout berhasil'};
+    }
+  }
+
+  // Submit pendaftaran siswa
+  Future<Map<String, dynamic>> submitPendaftaran({
+    required String namaLengkap,
+    required String emailOrtu,
+    required String noHpOrtu,
+    required String password,
+  }) async {
+    try {
+      var response = await http.post(
+        Uri.parse('$baseUrl/pendaftaran'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
+        body: jsonEncode({
+          'nama_lengkap': namaLengkap,
+          'email_ortu': emailOrtu,
+          'no_hp_ortu': noHpOrtu,
+          'password': password,
+        }),
+      );
+
+      var data = jsonDecode(response.body);
+
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        return {'success': true, 'data': data};
+      } else {
+        return {
+          'success': false,
+          'message': data['message'] ?? 'Pendaftaran gagal',
+          'errors': data['errors'] ?? {},
+        };
+      }
+    } catch (e) {
+      return {
+        'success': false,
+        'message': 'Terjadi kesalahan: ${e.toString()}',
+      };
+    }
+  }
+
+  // Check if user is logged in
+  Future<bool> isLoggedIn() async {
+    var token = await _getToken();
+    return token != null && token.isNotEmpty;
+  }
+
+  // Get saved token
+  Future<String?> getToken() async {
+    return await _getToken();
+  }
+
+  // Get user role
+  Future<String?> getUserRole() async {
+    try {
+      var result = await getUser();
+      if (result['success']) {
+        return result['data']['role'];
+      }
+      return null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // ===== ADMIN METHODS =====
+
+  // Get all users (admin only)
+  Future<Map<String, dynamic>> getAllUsers() async {
+    try {
+      var token = await _getToken();
+      
+      if (token == null) {
+        return {
+          'success': false,
+          'message': 'Token tidak ditemukan'
+        };
+      }
+
+      var response = await http.get(
+        Uri.parse('$baseUrl/admin/users'),
+        headers: {
+          'Authorization': 'Bearer $token',
+          'Accept': 'application/json',
+        },
+      );
+
+      var data = jsonDecode(response.body);
+
+      if (response.statusCode == 200) {
+        return {'success': true, 'data': data['data']};
+      } else {
+        return {
+          'success': false,
+          'message': data['message'] ?? 'Gagal mengambil data users'
+        };
+      }
+    } catch (e) {
+      return {
+        'success': false,
+        'message': 'Terjadi kesalahan: ${e.toString()}'
+      };
+    }
+  }
+
+  // Delete user (admin only)
+  Future<Map<String, dynamic>> deleteUser(int userId) async {
+    try {
+      var token = await _getToken();
+      
+      if (token == null) {
+        return {
+          'success': false,
+          'message': 'Token tidak ditemukan'
+        };
+      }
+
+      var response = await http.delete(
+        Uri.parse('$baseUrl/admin/users/$userId'),
+        headers: {
+          'Authorization': 'Bearer $token',
+          'Accept': 'application/json',
+        },
+      );
+
+      var data = jsonDecode(response.body);
+
+      if (response.statusCode == 200) {
+        return {'success': true, 'message': data['message']};
+      } else {
+        return {
+          'success': false,
+          'message': data['message'] ?? 'Gagal menghapus user'
+        };
+      }
+    } catch (e) {
+      return {
+        'success': false,
+        'message': 'Terjadi kesalahan: ${e.toString()}'
+      };
+    }
+  }
+
+  // Add user (admin only)
+  Future<Map<String, dynamic>> addUser({
+    required String name,
+    required String email,
+    required String password,
+    String? phone,
+    required String role,
+  }) async {
+    try {
+      var token = await _getToken();
+      
+      if (token == null) {
+        return {
+          'success': false,
+          'message': 'Token tidak ditemukan'
+        };
+      }
+
+      var body = {
+        'name': name,
+        'email': email,
+        'password': password,
+        'role': role,
+      };
+      
+      if (phone != null && phone.isNotEmpty) {
+        body['phone'] = phone;
+      }
+
+      var response = await http.post(
+        Uri.parse('$baseUrl/admin/users'),
+        headers: {
+          'Authorization': 'Bearer $token',
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
+        body: jsonEncode(body),
+      );
+
+      var data = jsonDecode(response.body);
+
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        return {'success': true, 'data': data};
+      } else {
+        return {
+          'success': false,
+          'message': data['message'] ?? 'Gagal menambahkan user',
+          'errors': data['errors'] ?? {}
+        };
+      }
+    } catch (e) {
+      return {
+        'success': false,
+        'message': 'Terjadi kesalahan: ${e.toString()}'
+      };
+    }
+  }
+
+  // Get all pendaftaran (admin only)
+  Future<Map<String, dynamic>> getAllPendaftaran() async {
+    try {
+      var token = await _getToken();
+      
+      if (token == null) {
+        return {
+          'success': false,
+          'message': 'Token tidak ditemukan'
+        };
+      }
+
+      var response = await http.get(
+        Uri.parse('$baseUrl/admin/pendaftaran'),
+        headers: {
+          'Authorization': 'Bearer $token',
+          'Accept': 'application/json',
+        },
+      );
+
+      var data = jsonDecode(response.body);
+
+      if (response.statusCode == 200) {
+        return {'success': true, 'data': data['data']};
+      } else {
+        return {
+          'success': false,
+          'message': data['message'] ?? 'Gagal mengambil data pendaftaran'
+        };
+      }
+    } catch (e) {
+      return {
+        'success': false,
+        'message': 'Terjadi kesalahan: ${e.toString()}'
+      };
+    }
+  }
+
+  // Update status pendaftaran (admin only)
+  Future<Map<String, dynamic>> updateStatusPendaftaran(int id, String status) async {
+    try {
+      var token = await _getToken();
+      
+      if (token == null) {
+        return {
+          'success': false,
+          'message': 'Token tidak ditemukan'
+        };
+      }
+
+      var response = await http.put(
+        Uri.parse('$baseUrl/admin/pendaftaran/$id/status'),
+        headers: {
+          'Authorization': 'Bearer $token',
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
+        body: jsonEncode({'status': status}),
+      );
+
+      var data = jsonDecode(response.body);
+
+      if (response.statusCode == 200) {
+        return {'success': true, 'data': data};
+      } else {
+        return {
+          'success': false,
+          'message': data['message'] ?? 'Gagal update status'
+        };
+      }
+    } catch (e) {
+      return {
+        'success': false,
+        'message': 'Terjadi kesalahan: ${e.toString()}'
+      };
+    }
+  }
+
+  // Delete pendaftaran (admin only)
+  Future<Map<String, dynamic>> deletePendaftaran(int id) async {
+    try {
+      var token = await _getToken();
+      
+      if (token == null) {
+        return {
+          'success': false,
+          'message': 'Token tidak ditemukan'
+        };
+      }
+
+      var response = await http.delete(
+        Uri.parse('$baseUrl/admin/pendaftaran/$id'),
+        headers: {
+          'Authorization': 'Bearer $token',
+          'Accept': 'application/json',
+        },
+      );
+
+      var data = jsonDecode(response.body);
+
+      if (response.statusCode == 200) {
+        return {'success': true, 'message': data['message']};
+      } else {
+        return {
+          'success': false,
+          'message': data['message'] ?? 'Gagal menghapus pendaftaran'
+        };
+      }
+    } catch (e) {
+      return {
+        'success': false,
+        'message': 'Terjadi kesalahan: ${e.toString()}'
+      };
+    }
+  }
+}
